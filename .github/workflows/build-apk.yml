@@ -1,0 +1,76 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: build
+  cancel-in-progress: true
+
+env:
+  # Toolchain Rust. whatsapp-rust 0.9.0 tidak butuh nightly, jadi pakai stable.
+  # Kalau suatu saat butuh nightly, kunci ke tanggal tertentu, misalnya nightly-2026-11-10,
+  # supaya cache Rust tidak hangus tiap hari.
+  RUST_TOOLCHAIN: stable
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -q wabot-apk-project.zip
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Hasil kompilasi Rust (libwabot.so) disimpan menurut isi kode Rust.
+      # Kalau kode Rust tidak berubah (mis. hanya Kotlin/XML yang diubah), semua langkah
+      # Rust di bawah dilewati dan build selesai dalam hitungan menit.
+      - name: Cache libwabot.so
+        id: so
+        uses: actions/cache@v4
+        with:
+          path: android/app/src/main/jniLibs
+          key: so-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'src/**') }}
+
+      - uses: dtolnay/rust-toolchain@master
+        if: steps.so.outputs.cache-hit != 'true'
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.so.outputs.cache-hit != 'true'
+        with:
+          cache-on-failure: true
+
+      - name: Pasang cargo-ndk
+        if: steps.so.outputs.cache-hit != 'true'
+        run: command -v cargo-ndk || cargo install cargo-ndk --locked
+
+      - name: Build library Rust (libwabot.so)
+        if: steps.so.outputs.cache-hit != 'true'
+        env:
+          # Ukuran terkecil: optimasi ukuran + LTO penuh (build lebih lama)
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "z"
+          CARGO_PROFILE_RELEASE_LTO: "fat"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+        run: cargo ndk --platform 26 -t arm64-v8a -o android/app/src/main/jniLibs build --release
+
+      - run: ls -l android/app/src/main/jniLibs/arm64-v8a
+
+      # AGP 8.7 butuh Gradle 8.9 ke atas.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - run: gradle assembleDebug --build-cache
+        working-directory: android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WaBot-APK
+          path: android/app/build/outputs/apk/debug/*.apk
+          
