@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Isi zip ada di dalam folder wabot/, jadi semua langkah di bawah memakai folder itu.
       - run: unzip -q wabot-apk-project.zip
 
       - uses: actions/setup-java@v4
@@ -32,8 +34,8 @@ jobs:
         id: so
         uses: actions/cache@v4
         with:
-          path: android/app/src/main/jniLibs
-          key: so-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'src/**') }}
+          path: wabot/android/app/src/main/jniLibs
+          key: so-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('wabot/Cargo.toml', 'wabot/Cargo.lock', 'wabot/src/**') }}
 
       - uses: dtolnay/rust-toolchain@master
         if: steps.so.outputs.cache-hit != 'true'
@@ -44,6 +46,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: steps.so.outputs.cache-hit != 'true'
         with:
+          workspaces: wabot
           cache-on-failure: true
 
       - name: Pasang cargo-ndk
@@ -52,6 +55,7 @@ jobs:
 
       - name: Build library Rust (libwabot.so)
         if: steps.so.outputs.cache-hit != 'true'
+        working-directory: wabot
         env:
           # Ukuran terkecil: optimasi ukuran + LTO penuh (build lebih lama)
           CARGO_PROFILE_RELEASE_OPT_LEVEL: "z"
@@ -59,7 +63,7 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
         run: cargo ndk --platform 26 -t arm64-v8a -o android/app/src/main/jniLibs build --release
 
-      - run: ls -l android/app/src/main/jniLibs/arm64-v8a
+      - run: ls -l wabot/android/app/src/main/jniLibs/arm64-v8a
 
       # AGP 8.7 butuh Gradle 8.9 ke atas.
       - uses: gradle/actions/setup-gradle@v4
@@ -67,10 +71,10 @@ jobs:
           gradle-version: "8.10.2"
 
       - run: gradle assembleDebug --build-cache
-        working-directory: android
+        working-directory: wabot/android
 
       - uses: actions/upload-artifact@v4
         with:
           name: WaBot-APK
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: wabot/android/app/build/outputs/apk/debug/*.apk
           
